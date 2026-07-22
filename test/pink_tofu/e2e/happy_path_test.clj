@@ -107,15 +107,15 @@
           sync-text (text-of sync-r)]
       (is (false? (is-error? sync-r)) (str "sync failed: " sync-text))
       (is (.contains sync-text "synced"))
-      ;; FakeGit recorded add + commit
+      ;; FakeGit recorded add + commit of prefix pathspecs
       (is (= [:add :commit] (fg/ops g)))
       (is (= ["initial commit"] (fg/commit-messages g)))
-      ;; FakeGit saw keybag + cases paths
-      (let [paths (fg/paths-committed g)]
-        (is (some #(str/starts-with? % "keybag/") paths)
-            (str "should include keybag paths; got: " (vec paths)))
-        (is (some #(str/starts-with? % "cases/") paths)
-            (str "should include case paths; got: " (vec paths)))))))
+      (is (= ["keybag" "cases"] (fg/paths-committed g)))
+      ;; Response still lists discovered file paths
+      (is (.contains sync-text "keybag/")
+          (str "should include keybag paths; got: " sync-text))
+      (is (.contains sync-text "cases/")
+          (str "should include case paths; got: " sync-text)))))
 
 ;; ---------------------------------------------------------------------------
 ;; QR not under vault root

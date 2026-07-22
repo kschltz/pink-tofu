@@ -204,6 +204,6 @@
         r ((handler mcp/sync-tool) {:message "after retain"})
         text (text-of r)]
     (is (false? (is-error? r)))
-    (let [paths (fg/paths-committed g)]
-      (is (some #(clojure.string/starts-with? % "keybag/") paths))
-      (is (some #(clojure.string/starts-with? % "cases/") paths)))))
+    (is (= ["keybag" "cases"] (fg/paths-committed g)))
+    (is (.contains text "keybag/"))
+    (is (.contains text "cases/"))))

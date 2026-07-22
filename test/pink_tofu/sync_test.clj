@@ -61,28 +61,28 @@
     (is (= ["init"] (fg/commit-messages git)))))
 
 (deftest sync-stages-keybag-paths
-  "sync! stages keybag/* paths (after init)."
+  "sync! discovers keybag files and stages prefix pathspecs."
   (let [root (make-temp-root)
         store (fs/filesystem-store root)
         git (fg/fake-git)
-        _ (sess/init-keybag! store "p" cheap-params)]
-    (sync/sync! store git "init")
-    (let [paths (fg/paths-committed git)]
-      (is (some #(str/ends-with? % "kdf-params.edn") paths))
-      (is (some #(str/ends-with? % "passphrase-wrap.bin") paths))
-      (is (some #(str/ends-with? % "recovery-wrap.bin") paths)))))
+        _ (sess/init-keybag! store "p" cheap-params)
+        paths (sync/sync! store git "init")]
+    (is (= ["keybag"] (fg/paths-committed git)))
+    (is (some #(str/ends-with? % "kdf-params.edn") paths))
+    (is (some #(str/ends-with? % "passphrase-wrap.bin") paths))
+    (is (some #(str/ends-with? % "recovery-wrap.bin") paths))))
 
 (deftest sync-stages-case-paths
-  "sync! stages cases/* paths after a retain."
+  "sync! discovers case files after a retain."
   (let [root (make-temp-root)
         s (init-and-unlock root)
         store (:store s)
         git (fg/fake-git)
-        _ (cs/retain! s (c/new-case "How to X?" "Do Y" {:status :success}))]
-    (sync/sync! store git "retain case")
-    (let [paths (fg/paths-committed git)]
-      (is (some #(str/starts-with? % "cases/") paths))
-      (is (some #(str/ends-with? % ".bin") paths)))))
+        _ (cs/retain! s (c/new-case "How to X?" "Do Y" {:status :success}))
+        paths (sync/sync! store git "retain case")]
+    (is (= ["keybag" "cases"] (fg/paths-committed git)))
+    (is (some #(str/starts-with? % "cases/") paths))
+    (is (some #(str/ends-with? % ".bin") paths))))
 
 (deftest sync-skips-push-by-default
   "sync! does not push unless :remote is provided."
@@ -115,16 +115,14 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest retain-sync-flow
-  "retain then sync: fake records add of both keybag and case paths."
+  "retain then sync: stages prefixes; returns keybag + case file paths."
   (let [root (make-temp-root)
         s (init-and-unlock root)
         store (:store s)
         git (fg/fake-git)
-        _ (cs/retain! s (c/new-case "Q?" "A." {:status :success}))]
-    (sync/sync! store git "retain + sync")
-    (let [paths (fg/paths-committed git)
-          has-keybag (some #(str/starts-with? % "keybag/") paths)
-          has-case (some #(str/starts-with? % "cases/") paths)]
-      (is has-keybag "should include keybag paths")
-      (is has-case "should include case paths")
-      (is (= ["retain + sync"] (fg/commit-messages git))))))
+        _ (cs/retain! s (c/new-case "Q?" "A." {:status :success}))
+        paths (sync/sync! store git "retain + sync")]
+    (is (= ["keybag" "cases"] (fg/paths-committed git)))
+    (is (some #(str/starts-with? % "keybag/") paths) "should include keybag paths")
+    (is (some #(str/starts-with? % "cases/") paths) "should include case paths")
+    (is (= ["retain + sync"] (fg/commit-messages git)))))

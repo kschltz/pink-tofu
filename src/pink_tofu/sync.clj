@@ -37,9 +37,9 @@
   "Stage + commit vault material via the Git protocol.
 
    Steps:
-     1. Discover all vault paths (keybag/*, cases/*) via the Store
-     2. git/-add the paths
-     3. git/-commit with the given message
+     1. Discover vault file paths under prefixes via the Store (emptiness check + return)
+     2. git/-add the prefix pathspecs (dirs) — avoids ARG_MAX and ignored-file abort
+     3. git/-commit with the given message (no-op success if already clean)
      4. Optionally git/-push if :remote is in opts
 
    Args:
@@ -50,18 +50,26 @@
                :remote - if present (non-nil), push to that remote after commit
                :prefixes - vector of path prefixes to sync (default [\"keybag\" \"cases\"])
 
-   Returns the vector of paths that were staged.
+   Returns the vector of discovered file paths under the prefixes.
    Throws if no paths were found (nothing to sync)."
   ([store git message] (sync! store git message {}))
   ([store git message {:keys [remote prefixes]
                        :or {prefixes ["keybag" "cases"]}}]
    (let [paths (->> prefixes
                     (mapcat #(walk-paths store %))
-                    (vec))]
+                    (vec))
+         ;; Only stage prefixes that actually have files (e.g. skip missing cases/).
+         to-add (->> prefixes
+                     (filter (fn [pfx]
+                               (some #(or (= % pfx)
+                                          (str/starts-with? % (str pfx "/")))
+                                     paths)))
+                     (vec))]
      (when (empty? paths)
        (throw (ex-info "Nothing to sync: no paths under vault prefixes"
                        {:prefixes prefixes})))
-     (p/-add git paths)
+     ;; Stage by prefix pathspec (e.g. "keybag" "cases"), not every file.
+     (p/-add git to-add)
      (p/-commit git message)
      (when (some? remote)
        (p/-push git remote))

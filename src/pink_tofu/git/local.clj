@@ -61,8 +61,13 @@
       (require-zero-exit! {:exit exit :out out :err err} (str "add " (str/join " " paths)))
       true))
   (-commit [_ message]
-    (let [{:keys [exit out err]} (run-git repo-root git-bin ["commit" "-m" message])]
-      (require-zero-exit! {:exit exit :out out :err err} (str "commit -m " message))
+    (let [{:keys [exit out err]} (run-git repo-root git-bin ["commit" "-m" message])
+          nothing-to-commit?
+          (and (not (zero? exit))
+               (or (str/includes? (str out err) "nothing to commit")
+                   (str/includes? (str out err) "no changes added to commit")))]
+      (when-not (or (zero? exit) nothing-to-commit?)
+        (require-zero-exit! {:exit exit :out out :err err} (str "commit -m " message)))
       true))
   (-push [_ remote]
     (require-zero-exit!
