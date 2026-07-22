@@ -1,0 +1,25 @@
+# Pink Tofu MCP over stdio.
+#
+# Compose alone cannot attach an interactive MCP client cleanly.
+# Prefer:
+#   docker compose build
+#   docker compose run --rm -i pink-tofu
+#
+# Or point your MCP host at a wrapper script that runs the above.
+
+services:
+  pink-tofu:
+    build: .
+    image: pink-tofu:local
+    stdin_open: true
+    tty: false
+    environment:
+      PINK_TOFU_VAULT: /vault
+      JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
+    volumes:
+      # Persist keybag + encrypted cases across container restarts
+      - pink-tofu-vault:/vault
+    # No ports: MCP speaks JSON-RPC on stdin/stdout.
+
+volumes:
+  pink-tofu-vault:

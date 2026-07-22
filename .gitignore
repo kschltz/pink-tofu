@@ -1,0 +1,16 @@
+.cpcache/
+.nrepl-port
+.pi-loop.json.lock
+.DS_Store
+**/.DS_Store
+*.iml
+.idea/
+.vscode/
+.calva/
+.clj-kondo/.cache/
+.lsp/.cache/
+target/
+classes/
+pom.xml
+*.class
+.eastwood

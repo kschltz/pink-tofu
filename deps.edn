@@ -1,0 +1,17 @@
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.11.1"}
+        metosin/malli {:mvn/version "0.14.0"}
+        de.mkammerer/argon2-jvm {:mvn/version "2.11"}
+        com.google.zxing/core {:mvn/version "3.5.2"}
+        com.google.zxing/javase {:mvn/version "3.5.2"}
+        io.modelcontextprotocol/mcp-clojure-sdk
+        {:git/url "https://github.com/unravel-team/mcp-clojure-sdk.git"
+         :git/sha "d42474c5f66b6f5ad1e4d6ce2a4e8972640fb831"}}
+ :aliases
+ {:dev {:extra-paths ["dev"]}
+  :test {:extra-paths ["test"]
+         :extra-deps {io.github.cognitect-labs/test-runner
+                      {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+         :main-opts ["-m" "cognitect.test-runner"]}
+  :mcp {:extra-paths ["dev"]
+        :main-opts ["-m" "pink-tofu.mcp.server"]}}}
