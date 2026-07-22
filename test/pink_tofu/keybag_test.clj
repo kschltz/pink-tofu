@@ -72,6 +72,14 @@
       (is (bytes= (:passphrase-wrap original) (:passphrase-wrap loaded)))
       (is (bytes= (:recovery-wrap original) (:recovery-wrap loaded))))))
 
+(deftest exists-tracks-keybag-presence
+  "kb/exists? is false before save and true after."
+  (let [root (make-temp-root)
+        store (fs/filesystem-store root)]
+    (is (false? (kb/exists? store)))
+    (kb/save! store (make-sample-keybag))
+    (is (true? (kb/exists? store)))))
+
 ;; ---------------------------------------------------------------------------
 ;; On-disk paths
 ;; ---------------------------------------------------------------------------

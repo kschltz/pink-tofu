@@ -172,3 +172,37 @@
         recovery-secret (:recovery-secret result)
         decoded (pink-tofu.qr/decode-to-secret png)]
     (is (bytes= recovery-secret decoded))))
+
+;; ---------------------------------------------------------------------------
+;; vault-open!
+;; ---------------------------------------------------------------------------
+
+(deftest open-existing-vault-locked
+  "vault-open! binds a locked session to an existing keybag."
+  (let [root (make-temp-root)
+        _ (vault/vault-init! root "pass" :kdf-params cheap-params)
+        opened (vault/vault-open! root)]
+    (is (= root (:root opened)))
+    (is (false? (sess/unlocked? (:session opened))))
+    (sess/unlock! (:session opened) "pass")
+    (is (true? (sess/unlocked? (:session opened))))))
+
+(deftest open-missing-vault-fails
+  "vault-open! throws :vault-not-found when no keybag."
+  (let [root (make-temp-root)]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No vault keybag"
+                          (vault/vault-open! root)))
+    (try
+      (vault/vault-open! root)
+      (catch clojure.lang.ExceptionInfo e
+        (is (= :vault-not-found (:type (ex-data e))))))))
+
+(deftest init-refuses-existing-vault
+  "vault-init! throws :vault-already-exists when keybag present."
+  (let [root (make-temp-root)
+        _ (vault/vault-init! root "pass" :kdf-params cheap-params)]
+    (try
+      (vault/vault-init! root "other" :kdf-params cheap-params)
+      (is false "expected throw")
+      (catch clojure.lang.ExceptionInfo e
+        (is (= :vault-already-exists (:type (ex-data e))))))))

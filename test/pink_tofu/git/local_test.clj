@@ -110,19 +110,48 @@
       (is (.contains ls-files "cases/") "case paths should be tracked"))))
 
 ;; ---------------------------------------------------------------------------
-;; Push / pull are no-ops (no network)
+;; Push / pull against a local bare remote (no network)
 ;; ---------------------------------------------------------------------------
 
-(deftest push-is-noop
-  "-push returns true without network."
-  (let [root (make-temp-root)
-        _ (lg/git-init! root)
-        g (lg/local-git root)]
-    (is (true? (p/-push g "origin")))))
+(deftest push-to-bare-remote
+  "-push publishes HEAD to a local bare remote."
+  (let [work (make-temp-root)
+        bare (make-temp-root)
+        _ (lg/run-git bare "git" ["init" "--bare"])
+        _ (lg/git-init! work)
+        g (lg/local-git work)
+        _ (p/-write (fs/filesystem-store work) "x.txt" (.getBytes "x" "UTF-8"))
+        _ (p/-add g ["x.txt"])
+        _ (p/-commit g "push-me")
+        _ (lg/run-git work "git" ["remote" "add" "origin" bare])]
+    (is (true? (p/-push g "origin")))
+    (let [{:keys [exit out]} (lg/run-git bare "git" ["log" "--oneline"])]
+      (is (zero? exit))
+      (is (.contains out "push-me")))))
 
-(deftest pull-is-noop
-  "-pull returns true without network."
-  (let [root (make-temp-root)
-        _ (lg/git-init! root)
-        g (lg/local-git root)]
-    (is (true? (p/-pull g "origin")))))
+(deftest pull-from-bare-remote
+  "-pull fetches commits from a local bare remote into a clone."
+  (let [parent (make-temp-root)
+        bare (str parent "/bare.git")
+        work (str parent "/work")
+        other (str parent "/other")
+        _ (.mkdir (java.io.File. bare))
+        _ (.mkdir (java.io.File. work))
+        _ (lg/run-git bare "git" ["init" "--bare"])
+        _ (lg/git-init! work)
+        g (lg/local-git work)
+        _ (p/-write (fs/filesystem-store work) "y.txt" (.getBytes "y" "UTF-8"))
+        _ (p/-add g ["y.txt"])
+        _ (p/-commit g "seed")
+        _ (lg/run-git work "git" ["remote" "add" "origin" bare])
+        _ (p/-push g "origin")
+        ;; clone into other via git CLI, then pull an additional commit
+        _ (lg/run-git parent "git" ["clone" bare "other"])
+        g2 (lg/local-git other)
+        _ (p/-write (fs/filesystem-store work) "z.txt" (.getBytes "z" "UTF-8"))
+        _ (p/-add g ["z.txt"])
+        _ (p/-commit g "second")
+        _ (p/-push g "origin")]
+    (is (true? (p/-pull g2 "origin")))
+    (is (Files/exists (java.nio.file.Paths/get other (into-array String ["z.txt"]))
+                      (into-array java.nio.file.LinkOption [])))))

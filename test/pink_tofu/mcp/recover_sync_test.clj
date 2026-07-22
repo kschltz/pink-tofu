@@ -157,8 +157,8 @@
   (let [r ((handler mcp/sync-tool) {:message "init"})]
     (is (is-error? r))))
 
-(deftest sync-uses-fakegit-by-default
-  "sync without configured git uses FakeGit; ops include add+commit."
+(deftest sync-uses-localgit-by-default
+  "sync after vault_init uses LocalGit; ops include add+commit."
   (let [root (make-temp-root)
         _ ((handler mcp/vault-init-tool) {:root root :passphrase "p" :kdf_cheap true})
         r ((handler mcp/sync-tool) {:message "initial commit"})
@@ -166,7 +166,7 @@
     (is (false? (is-error? r)) (str "sync failed: " text))
     (is (.contains text ":status \"synced\""))
     (is (.contains text ":ops [:add :commit]"))
-    (is (.contains text "FakeGit"))))
+    (is (.contains text "LocalGit"))))
 
 (deftest sync-with-configured-fakegit-records-add-commit
   "sync with a FakeGit configured in state records add+commit calls."
@@ -177,7 +177,7 @@
         r ((handler mcp/sync-tool) {:message "first commit"})
         text (text-of r)]
     (is (false? (is-error? r)))
-    (is (.contains text "configured"))
+    (is (.contains text "FakeGit"))
     ;; The FakeGit should have recorded the calls
     (is (= [:add :commit] (fg/ops g)))
     (is (= ["first commit"] (fg/commit-messages g)))))

@@ -120,6 +120,11 @@
      :passphrase-wrap (p/-read store passphrase-wrap-path)
      :recovery-wrap (p/-read store recovery-wrap-path)}))
 
+(defn exists?
+  "True when the keybag KDF params file is present under the store."
+  [store]
+  (some? (p/-read store kdf-params-path)))
+
 ;; ---------------------------------------------------------------------------
 ;; Layout introspection
 ;; ---------------------------------------------------------------------------
