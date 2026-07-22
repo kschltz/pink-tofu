@@ -3,8 +3,11 @@
    T23: ping
    T24: vault_init, vault_unlock, vault_lock
    T25: retain, retrieve
-   T26: vault_recover, sync"
-  (:require [io.modelcontext.clojure-sdk.stdio-server :as io-server]
+   T26: vault_recover, sync
+   Also: vault_open (rebind existing vault after process restart);
+         git_remote (configure push remote; GitHub default host)."
+  (:require [clojure.string :as str]
+            [io.modelcontext.clojure-sdk.stdio-server :as io-server]
             [pink-tofu.vault :as vault]
             [pink-tofu.session :as sess]
             [pink-tofu.case :as c]
@@ -12,7 +15,9 @@
             [pink-tofu.cases.retrieve :as cretrieve]
             [pink-tofu.recovery :as rec]
             [pink-tofu.sync :as sync]
-            [pink-tofu.git.fake :as fake-git])
+            [pink-tofu.git.fake :as fake-git]
+            [pink-tofu.git.local :as local-git]
+            [pink-tofu.git.remote :as remote])
   (:import [java.util Base64])
   (:gen-class))
 
@@ -53,12 +58,52 @@
 (defn- err-if-no-session []
   (if-let [s (current-session)]
     s
-    (error-result "No vault initialized. Call vault_init first.")))
+    (error-result "No vault bound. Call vault_open (or vault_init) first.")))
 
 (defn- err-if-locked [s]
   (if (sess/unlocked? s)
     s
     (error-result "Session is locked. Call vault_unlock first.")))
+
+(defn env-vault-root
+  "PINK_TOFU_VAULT if set and non-blank, else nil.
+   Public so tests can with-redefs this seam."
+  []
+  (let [v (System/getenv "PINK_TOFU_VAULT")]
+    (when (and (string? v) (not (str/blank? v)))
+      v)))
+
+(defn- resolve-vault-root
+  "Prefer explicit root arg, else PINK_TOFU_VAULT env."
+  [root]
+  (or (when (and (string? root) (not (str/blank? root))) root)
+      (env-vault-root)))
+
+(defn- bind-git!
+  "Ensure LocalGit on the vault root and apply PINK_TOFU_GIT_REMOTE_URL if set.
+   Returns the Git protocol impl."
+  [root]
+  (let [g (local-git/git-init! root)
+        configured (remote/apply-env-remote! root)]
+    (swap! state assoc :git g :remote-configured configured)
+    g))
+
+(defn- bind-opened!
+  "Bind MCP state from a vault-open! / vault-init! style map.
+   Also initializes LocalGit on the vault root."
+  [{:keys [root store session]}]
+  (reset! state {:root root :store store :session session})
+  (bind-git! root)
+  @state)
+
+(defn- resolve-git
+  "Prefer an explicitly configured git impl; else LocalGit on bound root;
+   FakeGit only as a last-resort test seam when no root is bound."
+  []
+  (or (:git @state)
+      (when-let [root (:root @state)]
+        (bind-git! root))
+      (fake-git/fake-git)))
 
 ;; ---------------------------------------------------------------------------
 ;; ping
@@ -75,48 +120,111 @@
 ;; ---------------------------------------------------------------------------
 
 (defn- handle-vault-init [args]
-  (let [{:keys [root passphrase kdf_cheap]} (->kw-keys args)]
-    (try
-      (let [kdf-params (if (false? kdf_cheap)
-                        vault/default-kdf-params
-                        {:memory-kib 8 :iterations 1 :parallelism 1 :hash-length 32})
-            result (vault/vault-init! root passphrase :kdf-params kdf-params)
-            qr-png (:qr-png result)
-            recovery-secret (:recovery-secret result)
-            fallback (:fallback result)]
-        (wipe-bytes! recovery-secret)
-        (reset! state {:root root
-                       :store (:store result)
-                       :session (:session result)
-                       :qr-png qr-png})
-        (text-result {:root root
-                      :status "initialized"
-                      :qr_png_b64 (->b64 qr-png)
-                      :fallback fallback
-                      :note "QR and fallback are one-shot. Recovery secret is NOT returned."}))
-      (catch Exception e
-        (error-result (str "vault_init failed: " (.getMessage e)))))))
+  (let [{:keys [root passphrase kdf_cheap]} (->kw-keys args)
+        root (resolve-vault-root root)]
+    (cond
+      (nil? root)
+      (error-result "vault_init: 'root' required (or set PINK_TOFU_VAULT)")
+
+      :else
+      (try
+        (let [kdf-params (if (false? kdf_cheap)
+                          vault/default-kdf-params
+                          {:memory-kib 8 :iterations 1 :parallelism 1 :hash-length 32})
+              result (vault/vault-init! root passphrase :kdf-params kdf-params)
+              qr-png (:qr-png result)
+              recovery-secret (:recovery-secret result)
+              fallback (:fallback result)]
+          (wipe-bytes! recovery-secret)
+          (reset! state {:root root
+                         :store (:store result)
+                         :session (:session result)
+                         :qr-png qr-png})
+          (bind-git! root)
+          (text-result {:root root
+                        :status "initialized"
+                        :qr_png_b64 (->b64 qr-png)
+                        :fallback fallback
+                        :remote (:remote-configured @state)
+                        :note "QR and fallback are one-shot. Recovery secret is NOT returned."}))
+        (catch Exception e
+          (let [etype (:type (ex-data e))]
+            (error-result (str "vault_init failed"
+                               (when etype (str ": " (name etype)))
+                               " — " (.getMessage e)))))))))
 
 (def vault-init-tool
   {:name "vault_init"
-   :description "Initialize a new vault. Returns one-shot QR (base64) + fallback."
+   :description "Initialize a new vault. Returns one-shot QR (base64) + fallback. Root may come from PINK_TOFU_VAULT."
    :inputSchema {:type "object"
-                 :properties {"root" {:type "string" :description "Vault root directory path"}
+                 :properties {"root" {:type "string" :description "Vault root directory path (or PINK_TOFU_VAULT)"}
                              "passphrase" {:type "string" :description "User passphrase"}
                              "kdf_cheap" {:type "boolean" :description "Use cheap KDF params (for tests). Default true."}}
-                 :required ["root" "passphrase"]}
+                 :required ["passphrase"]}
    :handler handle-vault-init})
+
+;; ---------------------------------------------------------------------------
+;; vault_open
+;; ---------------------------------------------------------------------------
+
+(defn- handle-vault-open [args]
+  (let [{:keys [root]} (->kw-keys args)
+        root (resolve-vault-root root)]
+    (cond
+      (nil? root)
+      (error-result "vault_open: 'root' required (or set PINK_TOFU_VAULT)")
+
+      :else
+      (try
+        (let [opened (vault/vault-open! root)]
+          (bind-opened! opened)
+          (text-result {:root root
+                        :status "opened"
+                        :unlocked false
+                        :note "Session bound and locked. Call vault_unlock next."}))
+        (catch Exception e
+          (let [etype (:type (ex-data e))]
+            (error-result (str "vault_open failed"
+                               (when etype (str ": " (name etype)))
+                               " — " (.getMessage e)))))))))
+
+(def vault-open-tool
+  {:name "vault_open"
+   :description "Bind a locked session to an existing vault root after MCP restart. Root from arg or PINK_TOFU_VAULT. Then call vault_unlock."
+   :inputSchema {:type "object"
+                 :properties {"root" {:type "string" :description "Vault root (default: PINK_TOFU_VAULT env)"}}
+                 :required []}
+   :handler handle-vault-open})
 
 ;; ---------------------------------------------------------------------------
 ;; vault_unlock
 ;; ---------------------------------------------------------------------------
 
+(defn- ensure-session-for-unlock!
+  "If no session is bound, open from optional root / PINK_TOFU_VAULT.
+   Returns session or an error-result map."
+  [root]
+  (or (current-session)
+      (let [root (resolve-vault-root root)]
+        (cond
+          (nil? root)
+          (error-result "No vault bound. Pass root, set PINK_TOFU_VAULT, or call vault_open / vault_init.")
+
+          :else
+          (try
+            (:session (bind-opened! (vault/vault-open! root)))
+            (catch Exception e
+              (let [etype (:type (ex-data e))]
+                (error-result (str "vault_unlock open failed"
+                                   (when etype (str ": " (name etype)))
+                                   " — " (.getMessage e))))))))))
+
 (defn- handle-vault-unlock [args]
-  (let [{:keys [passphrase]} (->kw-keys args)
-        s (current-session)]
+  (let [{:keys [passphrase root]} (->kw-keys args)
+        s (ensure-session-for-unlock! root)]
     (cond
-      (nil? s)
-      (error-result "No vault initialized. Call vault_init first.")
+      (and (map? s) (:isError s))
+      s
 
       (sess/unlocked? s)
       (text-result {:unlocked true :status "already-unlocked"})
@@ -124,15 +232,18 @@
       :else
       (try
         (sess/unlock! s passphrase)
-        (text-result {:unlocked true :status "unlocked"})
+        (text-result {:unlocked true
+                      :status "unlocked"
+                      :root (:root @state)})
         (catch Exception _
           (error-result "vault_unlock failed: :wrong-passphrase"))))))
 
 (def vault-unlock-tool
   {:name "vault_unlock"
-   :description "Unlock the current vault session with a passphrase."
+   :description "Unlock the vault session with a passphrase. If no session is bound, opens root or PINK_TOFU_VAULT first."
    :inputSchema {:type "object"
-                 :properties {"passphrase" {:type "string" :description "User passphrase"}}
+                 :properties {"passphrase" {:type "string" :description "User passphrase"}
+                             "root" {:type "string" :description "Vault root when reopening after restart (or PINK_TOFU_VAULT)"}}
                  :required ["passphrase"]}
    :handler handle-vault-unlock})
 
@@ -295,6 +406,7 @@
                          :store (:store result)
                          :session (:session result)
                          :qr-png qr-png})
+          (bind-git! root)
           (text-result {:root root
                         :status "recovered"
                         :qr_png_b64 (->b64 qr-png)
@@ -313,14 +425,73 @@
    :handler handle-vault-recover})
 
 ;; ---------------------------------------------------------------------------
+;; git_remote
+;; ---------------------------------------------------------------------------
+
+(defn- handle-git-remote [args]
+  (let [args (->kw-keys args)
+        url (get args :url)
+        name (get args :name)
+        host (get args :host)
+        root (:root @state)
+        remote-name (or (when (and (string? name) (not (str/blank? name))) name)
+                        (remote/env-git-remote-name))]
+    (cond
+      (nil? root)
+      (error-result "git_remote: no vault bound. Call vault_init or vault_open first.")
+
+      (or (nil? url) (and (string? url) (str/blank? url)))
+      (error-result "git_remote: 'url' is required (full URL, path, or owner/repo shorthand)")
+
+      :else
+      (try
+        ;; Ensure LocalGit exists before configuring remotes.
+        (resolve-git)
+        (let [opts (cond-> {}
+                     (and (string? host) (not (str/blank? host))) (assoc :host host))
+              result (remote/set-remote! root remote-name url opts)]
+          (swap! state assoc :remote-configured result)
+          (text-result {:status "configured"
+                        :name (:name result)
+                        :url (:url result)
+                        :note "Credentials are never accepted as tool args; use git credential helper, SSH agent, or env that git already understands."}))
+        (catch Exception e
+          (let [etype (:type (ex-data e))]
+            (error-result (str "git_remote failed"
+                               (when etype (str ": " (name etype)))
+                               " — " (.getMessage e)))))))))
+
+(def git-remote-tool
+  {:name "git_remote"
+   :description "Configure the vault repo's git remote. Default host for owner/repo shorthand is GitHub (override with host or PINK_TOFU_GIT_HOST). Credentials never accepted as args."
+   :inputSchema {:type "object"
+                 :properties {"url" {:type "string"
+                                     :description "Remote URL, local path, scp form, or owner/repo (GitHub shorthand)"}
+                             "name" {:type "string"
+                                     :description "Remote name (default origin or PINK_TOFU_GIT_REMOTE)"}
+                             "host" {:type "string"
+                                     :description "Host for owner/repo shorthand (default github.com or PINK_TOFU_GIT_HOST)"}}
+                 :required ["url"]}
+   :handler handle-git-remote})
+
+;; ---------------------------------------------------------------------------
 ;; sync
 ;; ---------------------------------------------------------------------------
+
+(defn- resolve-sync-remote
+  "Remote name to push to, or nil for commit-only.
+   Explicit :remote wins; :push true uses PINK_TOFU_GIT_REMOTE / origin."
+  [{:keys [remote push]}]
+  (cond
+    (and (string? remote) (not (str/blank? remote))) remote
+    (true? push) (remote/env-git-remote-name)
+    :else nil))
 
 (defn- handle-sync [args]
   (let [args (->kw-keys args)
         message (get args :message)
-        remote (get args :remote)
         prefixes (get args :prefixes ["keybag" "cases"])
+        sync-remote (resolve-sync-remote args)
         s (current-session)]
     (cond
       (nil? s)
@@ -331,25 +502,32 @@
 
       :else
       (try
-        (let [git (or (:git @state) (fake-git/fake-git))
+        (let [git (resolve-git)
               store (:store @state)
-              opts (cond-> {:prefixes prefixes} remote (assoc :remote remote))
-              paths (sync/sync! store git message opts)]
+              opts (cond-> {:prefixes prefixes}
+                     sync-remote (assoc :remote sync-remote))
+              paths (sync/sync! store git message opts)
+              ops (cond-> [:add :commit] sync-remote (conj :push))
+              impl (cond
+                     (:repo-root git) "LocalGit"
+                     (:calls-atom git) "FakeGit"
+                     :else "configured")]
           (text-result {:status "synced"
                         :paths paths
-                        :ops [:add :commit]
-                        :remote remote
+                        :ops ops
+                        :remote sync-remote
                         :message message
-                        :note (str "git impl: " (if (:git @state) "configured" "FakeGit (default)"))}))
+                        :note (str "git impl: " impl)}))
         (catch Exception e
           (error-result (str "sync failed: " (.getMessage e))))))))
 
 (def sync-tool
   {:name "sync"
-   :description "Stage + commit vault material via Git protocol. Default git impl is FakeGit (in-memory). Returns {status, paths, ops}."
+   :description "Stage + commit vault material via Git protocol (LocalGit on the vault root). Optional push via remote name or push:true. Returns {status, paths, ops}."
    :inputSchema {:type "object"
                  :properties {"message" {:type "string" :description "Commit message"}
-                             "remote" {:type "string" :description "Optional remote to push to after commit"}
+                             "remote" {:type "string" :description "Optional remote name to push to after commit"}
+                             "push" {:type "boolean" :description "If true, push to default remote (origin / PINK_TOFU_GIT_REMOTE)"}
                              "prefixes" {:type "array" :description "Vault path prefixes to sync (default [keybag, cases])"}}
                  :required ["message"]}
    :handler handle-sync})
@@ -363,11 +541,13 @@
    :version "0.1.0"
    :tools [ping-tool
            vault-init-tool
+           vault-open-tool
            vault-unlock-tool
            vault-lock-tool
            retain-tool
            retrieve-tool
            vault-recover-tool
+           git-remote-tool
            sync-tool]})
 
 ;; ---------------------------------------------------------------------------

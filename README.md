@@ -33,8 +33,19 @@ clj -M:mcp
 The server speaks JSON-RPC over stdio using the
 [unravel-team/mcp-clojure-sdk](https://github.com/unravel-team/mcp-clojure-sdk).
 
-Tools: `ping`, `vault_init`, `vault_unlock`, `vault_lock`, `retain`, `retrieve`,
-`vault_recover`, `sync`.
+Tools: `ping`, `vault_init`, `vault_open`, `vault_unlock`, `vault_lock`, `retain`,
+`retrieve`, `vault_recover`, `git_remote`, `sync`.
+
+After an MCP process restart, call `vault_unlock` with the passphrase (root from
+`PINK_TOFU_VAULT` or an explicit `root` arg), or `vault_open` then `vault_unlock`.
+
+**Git remotes (BYOK):** `vault_init` / `vault_open` bind LocalGit on the vault root.
+Configure a remote with `git_remote` (`url` = full URL, path, or `owner/repo`
+shorthand). Default host for shorthand is GitHub (`github.com`); override with
+`host` or `PINK_TOFU_GIT_HOST` (e.g. GitLab / self-hosted). Then `sync` with
+`push: true` or `remote: "origin"`. Credentials stay in git/SSH/env — never in
+tool args. Optional env: `PINK_TOFU_GIT_REMOTE` (name, default `origin`),
+`PINK_TOFU_GIT_REMOTE_URL` (auto-configured on init/open).
 
 **Docker (MCP stdio):**
 ```bash

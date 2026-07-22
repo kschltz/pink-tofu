@@ -212,6 +212,11 @@ flowchart TB
 - **Accept:** Temp git repo commit after sync; test asserts commit exists.
 - **Value:** “git holds all files” locally true.
 
+### T22b — Real remotes (GitHub default, user-configurable)
+- **Do:** LocalGit push/pull talk to configured remotes. URL resolver: full URL/path/scp pass through; `owner/repo` expands to `https://{host}/owner/repo.git` with default host `github.com`. Env: `PINK_TOFU_GIT_HOST`, `PINK_TOFU_GIT_REMOTE` (name, default `origin`), `PINK_TOFU_GIT_REMOTE_URL`. MCP `git_remote` configures remotes; credentials never in tool args. CI uses local bare repos (no network).
+- **Accept:** Tests: shorthand→GitHub URL; custom host; push/pull via bare remote; MCP `git_remote` + `sync` with `push:true`.
+- **Value:** BYOK sync to GitHub or any git host without vendor lock-in.
+
 ---
 
 ## P11 — MCP surface

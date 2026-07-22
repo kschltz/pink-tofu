@@ -54,6 +54,9 @@
         _ (when-not (Files/exists root-path (into-array java.nio.file.LinkOption []))
             (Files/createDirectories root-path (into-array FileAttribute [])))
         store (fs/filesystem-store root)
+        _ (when (kb/exists? store)
+            (throw (ex-info "Vault already initialized at root"
+                            {:type :vault-already-exists :root root})))
         init-result (sess/init-keybag! store passphrase kdf-params)
         keybag (:keybag init-result)
         recovery-secret (:recovery-secret init-result)
@@ -67,6 +70,26 @@
      :store store
      :root root
      :keybag keybag}))
+
+;; ---------------------------------------------------------------------------
+;; vault-open!
+;; ---------------------------------------------------------------------------
+
+(defn vault-open!
+  "Bind a LOCKED session to an existing vault root (keybag must be present).
+
+   Does not unlock — caller must unlock! / unlock-with-recovery!.
+   Throws ex-info {:type :vault-not-found} when no keybag exists at root.
+
+   Returns {:root path :store store :session session}."
+  [root]
+  (let [store (fs/filesystem-store root)]
+    (when-not (kb/exists? store)
+      (throw (ex-info "No vault keybag at root"
+                      {:type :vault-not-found :root root})))
+    {:root root
+     :store store
+     :session (sess/session store)}))
 
 ;; ---------------------------------------------------------------------------
 ;; vault-recover!

@@ -2,7 +2,8 @@
   "Sync: stage + commit vault material via the Git protocol.
    Discovers paths under the vault root via the Store protocol
    (no filesystem traversal in this layer).
-   Push is opt-in (default skip) to keep tests network-free."
+   Push is opt-in (default skip). Real pushes go through the Git protocol
+   (LocalGit talks to configured remotes; tests use FakeGit or a local bare repo)."
   (:require [pink-tofu.protocols :as p]
             [clojure.string :as str]))
 

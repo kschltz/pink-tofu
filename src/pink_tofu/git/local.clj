@@ -1,11 +1,12 @@
 (ns pink-tofu.git.local
   "Real local git implementation of the Git protocol.
    Invokes the `git` CLI via ProcessBuilder against a local repo root.
-   No network: push/pull are no-ops (require remote arg but skip).
-   Status/add/commit work on the local repo."
+   Push/pull talk to whatever remotes are configured (GitHub by default via
+   pink-tofu.git.remote helpers). CI tests use a local bare repo — no network."
   (:require [pink-tofu.protocols :as p]
+            [pink-tofu.malli :as m]
             [clojure.string :as str])
-  (:import [java.lang ProcessBuilder ProcessBuilder$Redirect]
+  (:import [java.lang ProcessBuilder]
            [java.io File]
            [java.nio.file Files Path Paths LinkOption]))
 
@@ -38,7 +39,7 @@
   [{:keys [exit out err]} cmd]
   (when (not (zero? exit))
     (throw (ex-info (str "git command failed: " cmd)
-                    {:exit exit :out out :err err}))))
+                    {:type :git-failed :exit exit :out out :err err}))))
 
 ;; ---------------------------------------------------------------------------
 ;; LocalGit record
@@ -63,17 +64,19 @@
     (let [{:keys [exit out err]} (run-git repo-root git-bin ["commit" "-m" message])]
       (require-zero-exit! {:exit exit :out out :err err} (str "commit -m " message))
       true))
-  (-push [_ _remote]
-    ;; No network in CI. No-op. Log intent.
-    (println "[LocalGit] push: no-op (no network)")
+  (-push [_ remote]
+    (require-zero-exit!
+     (run-git repo-root git-bin ["push" "-u" remote "HEAD"])
+     (str "push " remote))
     true)
-  (-pull [_ _remote]
-    ;; No network in CI. No-op. Log intent.
-    (println "[LocalGit] pull: no-op (no network)")
+  (-pull [_ remote]
+    (require-zero-exit!
+     (run-git repo-root git-bin ["pull" remote])
+     (str "pull " remote))
     true))
 
 ;; ---------------------------------------------------------------------------
-;; Constructor + init helper
+;; Constructor + init helper + malli-instrumented public API
 ;; ---------------------------------------------------------------------------
 
 (defn local-git
@@ -100,3 +103,29 @@
     (require-zero-exit! (run-git repo-root git-bin ["config" "user.name" user-name])
                         "config user.name")
     (local-git repo-root)))
+
+(def push!
+  "Push HEAD to the named remote. Malli-instrumented."
+  (m/instrument
+   {:input [:tuple :any :string]
+    :output :boolean}
+   (fn [git remote] (p/-push git remote))))
+
+(def pull!
+  "Pull from the named remote. Malli-instrumented."
+  (m/instrument
+   {:input [:tuple :any :string]
+    :output :boolean}
+   (fn [git remote] (p/-pull git remote))))
+
+(def add!
+  (m/instrument
+   {:input [:tuple :any [:vector :string]]
+    :output :boolean}
+   (fn [git paths] (p/-add git paths))))
+
+(def commit!
+  (m/instrument
+   {:input [:tuple :any :string]
+    :output :boolean}
+   (fn [git message] (p/-commit git message))))

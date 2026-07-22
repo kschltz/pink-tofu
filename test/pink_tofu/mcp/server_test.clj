@@ -120,18 +120,53 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest unlock-without-init-fails
-  "vault_unlock without prior init returns an error."
-  (let [r ((handler mcp/vault-unlock-tool) {:passphrase "p"})]
-    (is (is-error? r))))
+  "vault_unlock without prior init/open and without root/env returns an error."
+  (with-redefs [mcp/env-vault-root (constantly nil)]
+    (let [r ((handler mcp/vault-unlock-tool) {:passphrase "p"})]
+      (is (is-error? r)))))
 
 (deftest unlock-correct-passphrase
   "vault_unlock with correct passphrase unlocks the session."
   (let [root (make-temp-root)
-        _ ((handler mcp/vault-init-tool) {:root root :passphrase "p" :kdf_cheap true})
-        r ((handler mcp/vault-unlock-tool) {:passphrase "p"})]
+        _ ((handler mcp/vault-init-tool) {:root root :passphrase "secret-pass" :kdf_cheap true})
+        r ((handler mcp/vault-unlock-tool) {:passphrase "secret-pass"})]
     (is (false? (is-error? r)))
     (is (.contains (:text r) "unlocked"))
     (is (true? (sess/unlocked? (:session (mcp/current-state)))))))
+
+(deftest unlock-reopens-after-server-state-reset
+  "After process-like state wipe, vault_unlock with root reopens and unlocks."
+  (let [root (make-temp-root)
+        _ ((handler mcp/vault-init-tool) {:root root :passphrase "p" :kdf_cheap true})
+        _ (mcp/reset-server-state!)
+        r ((handler mcp/vault-unlock-tool) {:passphrase "p" :root root})]
+    (is (false? (is-error? r)))
+    (is (true? (sess/unlocked? (:session (mcp/current-state)))))
+    (is (= root (:root (mcp/current-state))))))
+
+(deftest open-then-unlock-after-reset
+  "vault_open then vault_unlock rebinds an existing vault."
+  (let [root (make-temp-root)
+        _ ((handler mcp/vault-init-tool) {:root root :passphrase "p" :kdf_cheap true})
+        _ (mcp/reset-server-state!)
+        open-r ((handler mcp/vault-open-tool) {:root root})]
+    (is (false? (is-error? open-r)))
+    (is (.contains (:text open-r) "opened"))
+    (is (false? (sess/unlocked? (:session (mcp/current-state))))
+        "open leaves session locked")
+    (let [unlock-r ((handler mcp/vault-unlock-tool) {:passphrase "p"})]
+      (is (false? (is-error? unlock-r)))
+      (is (true? (sess/unlocked? (:session (mcp/current-state))))))))
+
+(deftest unlock-via-env-root-after-reset
+  "vault_unlock with no root uses PINK_TOFU_VAULT (via env-vault-root)."
+  (let [root (make-temp-root)
+        _ ((handler mcp/vault-init-tool) {:root root :passphrase "p" :kdf_cheap true})
+        _ (mcp/reset-server-state!)]
+    (with-redefs [mcp/env-vault-root (constantly root)]
+      (let [r ((handler mcp/vault-unlock-tool) {:passphrase "p"})]
+        (is (false? (is-error? r)))
+        (is (true? (sess/unlocked? (:session (mcp/current-state)))))))))
 
 (deftest unlock-wrong-passphrase-fails-closed
   "vault_unlock with wrong passphrase returns error, session stays locked."
@@ -145,10 +180,10 @@
 (deftest unlock-does-not-echo-secrets
   "vault_unlock response does NOT include the passphrase."
   (let [root (make-temp-root)
-        _ ((handler mcp/vault-init-tool) {:root root :passphrase "p" :kdf_cheap true})
-        r ((handler mcp/vault-unlock-tool) {:passphrase "p"})
+        _ ((handler mcp/vault-init-tool) {:root root :passphrase "super-secret-pass" :kdf_cheap true})
+        r ((handler mcp/vault-unlock-tool) {:passphrase "super-secret-pass"})
         text (:text r)]
-    (is (not (.contains text "p"))
+    (is (not (.contains text "super-secret-pass"))
         "passphrase value must not appear in unlock response")))
 
 ;; ---------------------------------------------------------------------------

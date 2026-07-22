@@ -15,7 +15,7 @@ flowchart TB
   end
 
   subgraph MCP["Pink Tofu MCP server"]
-    Tools["MCP tools\nretrieve · retain · unlock · recover · sync · prune"]
+    Tools["MCP tools\nretrieve · retain · unlock · recover · git_remote · sync · prune"]
     Core["CBR + vault core\n(in-process, no network)"]
     Tools --> Core
   end
